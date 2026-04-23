@@ -51,7 +51,7 @@ Those tokens are passed through four independent extractor functions, each scann
 
 - **Gender** — single-token scan. Words like `"male"`, `"man"`, `"boy"`, `"guy"` all map to `"male"`. Words like `"female"`, `"woman"`, `"girl"` map to `"female"`.
 
-- **Age group** — tries two-word phrases first (`"young adult"`, `"middle aged"`) before falling back to single tokens (`"teen"`, `"elderly"`, `"senior"`). This order matters — without it, `"young"` would match before `"young adult"` is even checked.
+- **Age group** — tries two-word phrases first (`"middle aged"`) before falling back to single tokens (`"teen"`, `"elderly"`, `"senior"`, `"child"`). the young bound ensures that when the keyword or token young is found it maps young bound etractor function to min-age = 16 and max_age = 24.
 
 - **Country** — same two-word-first strategy to correctly catch `"south africa"` and `"sierra leone"` before their individual words match something else.
 

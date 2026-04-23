@@ -23,16 +23,17 @@ export const GENDER_SIGNALS: Record<string, "male" | "female"> = {
 };
 
 export const AGE_GROUP_SIGNALS: Record<string, string> = {
+  // child synonyms
+  child: "child", children: "child",
+  kid: "child", kids: "child",
+  infant: "child", infants: "child",
+  toddler: "child", toddlers: "child",
   // Teenager synonyms
   teen: "teenager",       teens: "teenager",
   teenager: "teenager",   teenagers: "teenager",
   teenage: "teenager",    adolescent: "teenager",
   adolescents: "teenager", youth: "teenager",
   youths: "teenager",
-
-  // Young adult synonyms
-  young: "young_adult",   younger: "young_adult",
-  "young adult": "young_adult", "young adults": "young_adult",
 
   // Adult synonyms
   adult: "adult",         adults: "adult",
@@ -48,16 +49,26 @@ export const AGE_GROUP_SIGNALS: Record<string, string> = {
   elderly: "senior",      old: "senior",
   elder: "senior",        elders: "senior",
   aged: "senior",
+
 };
 
 // Implied age ranges per age group — applied when no explicit min/max is given.
 // This lets "teenagers" imply 13–19 without the user typing numbers.
 export const AGE_GROUP_RANGES: Record<string, { min?: number; max?: number }> = {
+  child:       { max: 12 },
   teenager:    { min: 13, max: 19 },
-  young_adult: { min: 16, max: 24 }, 
   adult:       { min: 18 },
   middle_aged: { min: 35, max: 55 },
   senior:      { min: 60 },
+};
+
+export const YOUNG_BOUND_SIGNALS: Record<string, true> = {
+  young: true,
+  younger: true,
+  youth: true,
+  youths: true,
+  "young adult": true,
+  "young adults": true,
 };
 
 // Preposition signals that precede numeric age modifiers
@@ -305,8 +316,19 @@ function extractGender(tokens: string[]): "male" | "female" | undefined {
   return undefined; // none found
 }
 
+function extractYoungBounds(tokens: string[]): { min_age?: number; max_age?: number } {
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const bigram = tokens[i] + " " + tokens[i + 1];
+    if (YOUNG_BOUND_SIGNALS[bigram]) return { min_age: 16, max_age: 24 };
+  }
+  for (const token of tokens) {
+    if (YOUNG_BOUND_SIGNALS[token]) return { min_age: 16, max_age: 24 };
+  }
+  return {};
+}
+
 function extractAgeGroup( tokens: string[]) {
-  // Check two-word combos first: "young adult", "middle aged"
+  // Check two-word combos first: "middle aged"
   for (let i = 0; i < tokens.length - 1; i++) {
     const bigram = tokens[i] + " " + tokens[i+1];
     if (AGE_GROUP_SIGNALS[bigram]) return AGE_GROUP_SIGNALS[bigram];
@@ -365,26 +387,28 @@ function extractAgeBounds(tokens: string[]): { min_age?: number; max_age?: numbe
 }
 
 export function parseNaturalQuery(input: string): ParsedFilters {
-  const normalized = normalize(input);       // clean the text
-  const tokens = normalized.split(" ");      // split into words
+  const normalized = normalize(input);
+  const tokens = normalized.split(" ");
 
   const filters: ParsedFilters = {};
 
-  // Run all 4 extractors
-  const gender    = extractGender(tokens);
-  const age_group = extractAgeGroup(tokens);
-  const country   = extractCountry(tokens);
-  const ageBounds = extractAgeBounds(tokens);
+  const gender     = extractGender(tokens);
+  const age_group  = extractAgeGroup(tokens);
+  const country    = extractCountry(tokens);
+  const ageBounds  = extractAgeBounds(tokens);   // explicit "over 30", "under 25" 
+  const youngBounds = extractYoungBounds(tokens); // "young" 16–24
 
-  // Collect results
   if (gender)    filters.gender     = gender;
   if (age_group) filters.age_group  = age_group;
   if (country)   filters.country_id = country;
-  if (ageBounds.min_age) filters.min_age = ageBounds.min_age;
-  if (ageBounds.max_age) filters.max_age = ageBounds.max_age;
 
-  // Smart default: if user said "teenagers" but gave no age numbers,
-  // automatically apply the implied range (13–19)
+  // Merge age bounds — explicit preposition bounds take priority over young defaults
+  const minAge = ageBounds.min_age ?? youngBounds.min_age;
+  const maxAge = ageBounds.max_age ?? youngBounds.max_age;
+  if (minAge !== undefined) filters.min_age = minAge;
+  if (maxAge !== undefined) filters.max_age = maxAge;
+
+  // Implied ranges from age_group (child/teenager/adult/senior) — only fill gaps
   if (age_group && AGE_GROUP_RANGES[age_group]) {
     const implied = AGE_GROUP_RANGES[age_group];
     if (implied.min && filters.min_age === undefined) filters.min_age = implied.min;
@@ -395,4 +419,4 @@ export function parseNaturalQuery(input: string): ParsedFilters {
 }
 
 // console.log(parseNaturalQuery("yoia")) for testing unrecognized input
-// console.log(parseNaturalQuery("young males from nigeria"));
+// console.log(parseNaturalQuery("child males"));
