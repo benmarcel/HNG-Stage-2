@@ -59,8 +59,6 @@ Those tokens are passed through four independent extractor functions, each scann
 
 - **Age  edge case** — if an age group is detected but no explicit age numbers are given, the parser automatically applies implied ranges — `"teenagers"` fills in `min_age: 13, max_age: 19` automatically. But explicit numbers always win — `"teenagers above 17"` gives `min_age: 17, max_age: 19`, not `min_age: 13`.
 
----
-
 ### Limitations and unhandled edge cases
 
 - **`name` and `country_name`** — not supported. The parser has no name dictionary and no fuzzy matching, so `"show me Daniel"` returns nothing useful.
@@ -80,15 +78,15 @@ Those tokens are passed through four independent extractor functions, each scann
 - **Conclusion** — If the parser is not able to interpret natural language query a "400" error is thrown with the message: "Unable to interpret query"
 ---
 
-## 🛠 Setup & Installation
+## Setup & Installation
 
 1. **Clone the repo:**
    ```bash
-   git clone <repo-url>
+   git clone https://github.com/benmarcel/HNG-Stage-2.git
    ```
 2. **Install dependencies:**
    ```bash
-   npm install or bun install or pnpm
+   npm install or bun install or pnpm install
    ```
 3. **Environment Variables:** Create a `.env` file with:
    - `SUPABASE_URL`
@@ -97,7 +95,8 @@ Those tokens are passed through four independent extractor functions, each scann
    - `PORT`
 4. **Seed the Database:**
    ```bash
-   npm or bun run seed.ts  # Seeds the 2026 profiles from the seed_profiles.json file
+   cd supabase
+   npm or bun run seed.ts  # Seeds the 2026 profiles from the seed_profiles.json file this step is optional as immediately the server starts, seed.ts runs, it has an indempotent feature so when this run, already existing records are not duplicated in the db.
    ```
 5. **Start the server:**
    ```bash
