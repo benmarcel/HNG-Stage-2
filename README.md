@@ -96,7 +96,7 @@ Those tokens are passed through four independent extractor functions, each scann
 4. **Seed the Database:**
    ```bash
    cd supabase
-   npm or bun run seed.ts  # Seeds the 2026 profiles from the seed_profiles.json file this step is optional as immediately the server starts, seed.ts runs, it has an indempotent feature so when this run, already existing records are not duplicated in the db.
+   npm or bun run seed.ts  # Seeds the 2026 profiles from the seed_profiles.json file uncomment this line in seed.ts before running this command: // seedDb().catch((error) => {  console.error("Error seeding database:", error); });
    ```
 5. **Start the server:**
    ```bash

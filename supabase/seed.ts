@@ -39,6 +39,6 @@ async function seedDb() {
     console.log("Seeding completed.");
 }
 
-seedDb().catch((error) => {
-  console.error("Error seeding database:", error);
-});
+// seedDb().catch((error) => {
+//   console.error("Error seeding database:", error);
+// });
