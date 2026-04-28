@@ -32,7 +32,7 @@ if (queryFilters.country_id) queryString = queryString.eq("country_id", queryFil
 if (queryFilters.min_age) queryString = queryString.gte("age", queryFilters.min_age);
 if (queryFilters.max_age) queryString = queryString.lte("age", queryFilters.max_age);
 
-//   pagination logic
+// pagination logic
 const from = (page - 1) * limit;
 const to = from + limit - 1;
 
@@ -44,9 +44,12 @@ queryString = queryString.range(from, to);
  if (!data) throw new AppError("Profile not found", 404);
  return {
    status: "success",
-   page: page,
-   limit: limit,
-   total: count,
+   metaData: {
+     page: page,
+     limit: limit,
+     total: count,
+     totalPages: Math.ceil(count ? Number(count) / limit : 1),
+   },
    data: data,
  };
     

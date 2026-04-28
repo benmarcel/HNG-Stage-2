@@ -125,12 +125,12 @@ export const filterProfiles = async (query: ProfileQuery) => {
     queryString = queryString.lte("age", parseInt(query.max_age, 10));
   if (query.min_country_probability)
     queryString = queryString.gte(
-      "age",
+      "country_probability",
       parseInt(query.min_country_probability, 10),
     );
   if (query.min_gender_probability)
     queryString = queryString.gte(
-      "age",
+      "gender_probability",
       parseInt(query.min_gender_probability, 10),
     );
 
@@ -148,9 +148,12 @@ export const filterProfiles = async (query: ProfileQuery) => {
   if (!data) throw new AppError("Profile not found", 404);
   return {
     status: "success",
-    page: page,
-    limit: limit,
-    total: count,
+    metaData: {
+      page: page,
+      limit: limit,
+      total: count,
+      totalPages: Math.ceil(count ? Number(count) / limit : 1),
+    },
     data: data,
   };
 };
