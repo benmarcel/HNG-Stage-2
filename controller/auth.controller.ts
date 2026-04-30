@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { AppError } from "../middleware/AppError";
 import { getOrCreateUser } from "../utils/user.getOrCreate";
 import { getUserById } from "../utils/user.getById";
+import { log } from "console";
 
 /**
  * PENDING AUTH STORE
@@ -175,3 +176,29 @@ export const getNewAccessTokenController = async (req: Request, res: Response, n
     next(new AppError("Invalid refresh token", 401));
   }
 };
+
+export const getMe = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    // Assuming your "protect" middleware attaches the user to req.user
+    // OR you decode the JWT right here
+    const token = req.cookies.jwt;
+    if (!token) return res.status(401).json({ message: "Not authenticated" });
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as { id: string };
+    const user = await getUserById(decoded.id);
+
+    res.status(200).json({
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      avatarUrl: user.avatarUrl, // If you store this from GitHub
+    });
+  } catch (error) {
+    next(new AppError("Session expired", 401));
+  }
+};
+
+export const logout = (req: Request, res: Response) => {
+  res.clearCookie("jwt");
+  res.status(200).json({status: "success", message: "Logged out successfully" });
+}

@@ -6,7 +6,7 @@ import morgan from "morgan"; // For the "Request Logging" requirement
 import v1Router from "./routes/v1";
 import { globalErrorHandler } from "./middleware/globalErrorHandler";
 import { rateLimit } from 'express-rate-limit';
-
+import csurf from "csurf";
 dotenv.config();
 
 const app = express();
@@ -26,6 +26,8 @@ app.use(
 ); // Request Logging
 app.use(express.json());
 app.use(cookieParser()); // for Web portal with cookies
+app.use(csurf({ cookie: true }));
+
 
 app.use(
   cors({
@@ -35,6 +37,11 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
+// Middleware to send the token to the frontend
+app.use((req, res, next) => {
+  res.cookie('XSRF-TOKEN', req.csrfToken());
+  next();
+});
 
 // Home route to verify server is running
 app.get("/", (req, res) => {
