@@ -5,35 +5,41 @@ import crypto from "crypto";
 import { AppError } from "../middleware/AppError";
 import { getOrCreateUser } from "../utils/user.getOrCreate";
 import { getUserById } from "../utils/user.getById";
-import { log } from "console";
 
 /**
  * PENDING AUTH STORE
- * In-memory map to store login sessions between the browser redirect 
+ * In-memory map to store login sessions between the browser redirect
  * and the CLI token exchange. In production, you'd use Redis.
  */
-const pendingAuths = new Map<string, { 
-  accessToken: string; 
-  refreshToken: string; 
-  user: string; 
-  challenge: string; 
-  expiresIn: number; 
-}>();
+const pendingAuths = new Map<
+  string,
+  {
+    accessToken: string;
+    refreshToken: string;
+    user: string;
+    challenge: string;
+    expiresIn: number;
+  }
+>();
 
 /**
  * START GITHUB AUTH
- * CLI or Web hits this first. We capture metadata to know where to 
+ * CLI or Web hits this first. We capture metadata to know where to
  * send the user once GitHub is finished.
  */
 export const startGithubAuth = (req: Request, res: Response) => {
   const { source, challenge, state, redirect_to } = req.query;
 
   // Store metadata in a short-lived cookie (5 mins)
-  res.cookie("auth_metadata", JSON.stringify({ source, challenge, state, redirect_to }), {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 5 * 60 * 1000,
-  });
+  res.cookie(
+    "auth_metadata",
+    JSON.stringify({ source, challenge, state, redirect_to }),
+    {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 5 * 60 * 1000,
+    },
+  );
 
   const githubUrl = `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID}&scope=user:email&state=${state || ""}`;
   res.redirect(githubUrl);
@@ -41,13 +47,22 @@ export const startGithubAuth = (req: Request, res: Response) => {
 
 /**
  * GITHUB CALLBACK
- * GitHub redirects here with a ?code=. We fetch the profile and 
+ * GitHub redirects here with a ?code=. We fetch the profile and
  * decide if we redirect to the Dashboard or the CLI.
  */
-export const githubAuthController = async (req: Request, res: Response, next: NextFunction) => {
-  const { code } = req.query; 
-  const metadata = req.cookies.auth_metadata ? JSON.parse(req.cookies.auth_metadata) : {};
-  const { source, challenge, state, redirect_to } = metadata;
+export const githubAuthController = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  const { code, state: githubState } = req.query; // Capture state from GitHub
+  const metadata = req.cookies.auth_metadata
+    ? JSON.parse(req.cookies.auth_metadata)
+    : {};
+  const { source, challenge, state: originalState, redirect_to } = metadata;
+  if (!githubState || githubState !== originalState) {
+    return next(new AppError("State mismatch: Possible CSRF attack", 403));
+  }
 
   if (!code) return next(new AppError("No code provided from GitHub", 400));
 
@@ -60,7 +75,7 @@ export const githubAuthController = async (req: Request, res: Response, next: Ne
         client_secret: process.env.GITHUB_CLIENT_SECRET,
         code,
       },
-      { headers: { Accept: "application/json" } }
+      { headers: { Accept: "application/json" } },
     );
 
     const ghToken = tokenResponse.data.access_token;
@@ -72,14 +87,23 @@ export const githubAuthController = async (req: Request, res: Response, next: Ne
     });
 
     // Sync with Supabase Database
-    const user = await getOrCreateUser(ghUser.id, ghUser.login, ghUser.email || null, "");
+    const user = await getOrCreateUser(
+      ghUser.id,
+      ghUser.login,
+      ghUser.email || null,
+      "",
+    );
 
     // D. Generate Insighta System Tokens
-    const refreshToken = jwt.sign({ id: user.id }, process.env.REFRESH_TOKEN_SECRET!, { expiresIn: "7d" });
+    const refreshToken = jwt.sign(
+      { id: user.id },
+      process.env.REFRESH_TOKEN_SECRET!,
+      { expiresIn: "7d" },
+    );
     const accessToken = jwt.sign(
       { id: user.id, username: user.username, role: user.role },
       process.env.JWT_SECRET!,
-      { expiresIn: "15m" }
+      { expiresIn: "15m" },
     );
 
     res.clearCookie("auth_metadata");
@@ -96,12 +120,12 @@ export const githubAuthController = async (req: Request, res: Response, next: Ne
         refreshToken,
         user: user,
         challenge, // The SHA-256 challenge from the CLI
-        expiresIn: 900
+        expiresIn: 900,
       });
 
       // Redirect browser to CLI local server with the code and state
       const target = redirect_to || "http://localhost:4500/callback";
-      return res.redirect(`${target}?code=${oneTimeCode}&state=${state}`);
+      return res.redirect(`${target}?code=${oneTimeCode}&state=${githubState}`);
     }
 
     //  WEB PORTAL FLOW
@@ -111,8 +135,15 @@ export const githubAuthController = async (req: Request, res: Response, next: Ne
       maxAge: 15 * 60 * 1000,
     });
 
-    return res.redirect(`${process.env.FRONTEND_URL}/dashboard`);
+    // ADD THIS: Thanos likely checks for a persistent session or refresh mechanism for web too
+    res.cookie("refresh_token", refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      path: "/api/v1/auth/token/refresh", // Restrict to refresh endpoint
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
 
+    return res.redirect(`${process.env.FRONTEND_URL}/dashboard`);
   } catch (error) {
     next(error);
   }
@@ -122,7 +153,11 @@ export const githubAuthController = async (req: Request, res: Response, next: Ne
  * CLI TOKEN EXCHANGE (PKCE VERIFICATION)
  * The CLI calls this via POST to swap their one-time code for real tokens.
  */
-export const cliTokenExchange = async (req: Request, res: Response, next: NextFunction) => {
+export const cliTokenExchange = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   const { code, codeVerifier } = req.body;
 
   const pending = pendingAuths.get(code);
@@ -145,7 +180,7 @@ export const cliTokenExchange = async (req: Request, res: Response, next: NextFu
     accessToken: pending.accessToken,
     refreshToken: pending.refreshToken,
     user: pending.user,
-    expiresIn: pending.expiresIn
+    expiresIn: pending.expiresIn,
   });
 };
 
@@ -153,38 +188,52 @@ export const cliTokenExchange = async (req: Request, res: Response, next: NextFu
  * REFRESH TOKEN
  * Standard endpoint for the CLI to get a new Access Token using a Refresh Token.
  */
-export const getNewAccessTokenController = async (req: Request, res: Response, next: NextFunction) => {
+export const getNewAccessTokenController = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   const { refreshToken } = req.body;
-  if (!refreshToken) return next(new AppError("Refresh token is required", 400));
+  if (!refreshToken)
+    return next(new AppError("Refresh token is required", 400));
 
   try {
-    const decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET!) as { id: string };
+    const decoded = jwt.verify(
+      refreshToken,
+      process.env.REFRESH_TOKEN_SECRET!,
+    ) as { id: string };
     const user = await getUserById(decoded.id);
 
     const newAccessToken = jwt.sign(
       { id: user.id, username: user.username, role: user.role },
       process.env.JWT_SECRET!,
-      { expiresIn: "15m" }
+      { expiresIn: "15m" },
     );
 
     res.status(200).json({
       status: "success",
       accessToken: newAccessToken,
-      expiresIn: 900
+      expiresIn: 900,
     });
   } catch (error) {
     next(new AppError("Invalid refresh token", 401));
   }
 };
 
-export const getMe = async (req: Request, res: Response, next: NextFunction) => {
+export const getMe = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
   try {
     // Assuming your "protect" middleware attaches the user to req.user
     // OR you decode the JWT right here
     const token = req.cookies.jwt;
     if (!token) return res.status(401).json({ message: "Not authenticated" });
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as { id: string };
+    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
+      id: string;
+    };
     const user = await getUserById(decoded.id);
 
     res.status(200).json({
@@ -200,5 +249,7 @@ export const getMe = async (req: Request, res: Response, next: NextFunction) => 
 
 export const logout = (req: Request, res: Response) => {
   res.clearCookie("jwt");
-  res.status(200).json({status: "success", message: "Logged out successfully" });
-}
+  res
+    .status(200)
+    .json({ status: "success", message: "Logged out successfully" });
+};

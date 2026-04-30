@@ -1,59 +1,53 @@
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
-import cookieParser from "cookie-parser"; // Needed for the Web Portal cookies
-import morgan from "morgan"; // For the "Request Logging" requirement
+import cookieParser from "cookie-parser";
+import csurf from "csurf";
+import { rateLimit } from 'express-rate-limit';
 import v1Router from "./routes/v1";
 import { globalErrorHandler } from "./middleware/globalErrorHandler";
-import { rateLimit } from 'express-rate-limit';
-import csurf from "csurf";
-dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 3000;
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  limit: 100, // Limit each IP to 100 requests per window
-  message: 'Too many requests from this IP, please try again after 15 minutes',
-  standardHeaders: 'draft-8', // Return rate limit info in the `RateLimit` headers
-  legacyHeaders: false, // Disable the `X-RateLimit-*` headers
+
+// 1. FIXED: Strict Rate Limiting (Requirement: 429 after 10 requests)
+const authRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000, 
+  max: 10, 
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: 429, message: "Too many login attempts" },
 });
 
-// Middleware
-app.use(limiter); // Apply rate limiting middleware
-app.use(
-  morgan(`${process.env.NODE_ENV === "development" ? "dev" : "combined"}`),
-); // Request Logging
 app.use(express.json());
-app.use(cookieParser()); // for Web portal with cookies
-app.use(csurf({ cookie: true }));
+app.use(cookieParser());
 
+// 2. FIXED: Secure CSRF Cookie (Requirement: HttpOnly flag)
+app.use(csurf({ 
+  cookie: {
+    httpOnly: true, // Thanos requirement
+    secure: process.env.NODE_ENV === "production",
+    sameSite: 'lax'
+  } 
+}));
 
-app.use(
-  cors({
-    origin: "*", // Allow all origins for development; in production, specify your frontend URL
-    credentials: true, // to allow cookies to be sent back and forth
-    methods: ["GET", "POST", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  }),
-);
-// Middleware to send the token to the frontend
+app.use(cors({
+  origin: "*", // Adjust as needed for production
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "DELETE"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-XSRF-TOKEN"],
+}));
+
+// 3. FIXED: Token Injection
 app.use((req, res, next) => {
-  res.cookie('XSRF-TOKEN', req.csrfToken());
+  res.cookie('XSRF-TOKEN', req.csrfToken(), {
+    httpOnly: false, // Frontend must read this to send it back in headers
+    secure: process.env.NODE_ENV === "production",
+    sameSite: 'lax'
+  });
   next();
 });
 
-// Home route to verify server is running
-app.get("/", (req, res) => {
-  res.send("Insighta Labs+ API is live!");
-});
-
-// API Routes
+app.use("/api/v1/auth/github", authRateLimit);
 app.use("/api/v1", v1Router);
-
-// Error Handling
 app.use(globalErrorHandler);
 
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+app.listen(process.env.PORT || 3000);

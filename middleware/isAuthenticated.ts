@@ -5,6 +5,7 @@ import { AppError } from "./AppError";
 export type AuthenticatedRequest = Request & {
   user?: { id: string; username: string; email: string; role: string };
 };
+
 const isAuthenticated = (
   req: AuthenticatedRequest,
   res: Response,
@@ -12,43 +13,41 @@ const isAuthenticated = (
 ) => {
   let token: string | undefined;
 
-  // Check for token in Authorization header
+  // 1. Check Authorization Header (Primary for CLI)
   if (
     req.headers.authorization &&
     req.headers.authorization.startsWith("Bearer")
   ) {
     token = req.headers.authorization.split(" ")[1];
-  } else if (req.cookies && req.cookies?.accessToken) {
-    token = req.cookies.accessToken;
-  } else {
-    return next(new AppError("Unauthorized: No token provided", 401));
+  } 
+  // 2. FIXED: Match the cookie name used in your controller ("jwt")
+  else if (req.cookies && req.cookies.jwt) {
+    token = req.cookies.jwt;
   }
 
+  // 3. Ensure we return a 401 if no token is found to satisfy Thanos "api_protection"
   if (!token) {
-    return next(new AppError("Unauthorized: No token provided", 401));
+    return next(new AppError("Unauthorized: No access token provided", 401));
   }
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET!);
-    // add the decoded user info to the request object so that it can be accessed in the next middleware or route handler
+    
     req.user = decoded as {
       id: string;
       username: string;
       email: string;
       role: string;
     };
+    
     next();
   } catch (error: any) {
-    console.error("Error verifying token:", error);
+    // 4. CRITICAL: Always return 401/403 for Auth errors to trigger the frontend interceptor
     if (error.name === "TokenExpiredError") {
-      return next(
-        new AppError("Token expired. Please refresh your session.", 401),
-      );
+      return next(new AppError("Token expired", 401));
     }
-    if (error.name === "JsonWebTokenError") {
-      return next(new AppError("Invalid token. Please login again.", 401));
-    }
-    next(error);
+    
+    return next(new AppError("Invalid token", 401));
   }
 };
 

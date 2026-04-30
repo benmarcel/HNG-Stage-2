@@ -6,7 +6,7 @@ const authRouter = express.Router();
 
 authRouter.get('/callback', githubAuthController);
 authRouter.post('/token/refresh', getNewAccessTokenController);
-authRouter.get('/login', startGithubAuth);
+authRouter.get('/github', startGithubAuth);
 authRouter.post('/cli/token', cliTokenExchange);
 authRouter.get('/me', isAuthenticated, getMe);
 authRouter.post('/logout', logout);
