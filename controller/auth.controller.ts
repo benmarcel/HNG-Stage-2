@@ -17,7 +17,7 @@ const pendingAuths = new Map<
     accessToken: string;
     refreshToken: string;
     user: string;
-    challenge: string;
+    challenge?: string;
     expiresIn: number;
   }
 >();
@@ -27,21 +27,37 @@ const pendingAuths = new Map<
  * CLI or Web hits this first. We capture metadata to know where to
  * send the user once GitHub is finished.
  */
+const pendingStates = new Map<
+  string,
+  {
+    source: string;
+    challenge?: string;
+    redirect_to?: string;
+    expiresAt: number;
+  }
+>();
+
 export const startGithubAuth = (req: Request, res: Response) => {
-  const { source, challenge, state, redirect_to } = req.query;
+  const { source, challenge, redirect_to } = req.query as Record<
+    string,
+    string
+  >;
 
-  // Store metadata in a short-lived cookie (5 mins)
-  res.cookie(
-    "auth_metadata",
-    JSON.stringify({ source, challenge, state, redirect_to }),
-    {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 5 * 60 * 1000,
-    },
-  );
+  // Generate a cryptographically random state value
+  const state = crypto.randomBytes(16).toString("hex");
 
-  const githubUrl = `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID}&scope=user:email&state=${state || ""}`;
+  // Store the metadata server-side keyed by state — NOT in a cookie
+  pendingStates.set(state, {
+    source: source ?? "web",
+    challenge,
+    redirect_to,
+    expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes
+  });
+
+  // Clear auth_metadata cookie if it exists from a previous attempt
+  res.clearCookie("auth_metadata");
+
+  const githubUrl = `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID}&scope=user:email&state=${state}`;
   res.redirect(githubUrl);
 };
 
@@ -55,14 +71,23 @@ export const githubAuthController = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const { code, state: githubState } = req.query; // Capture state from GitHub
-  const metadata = req.cookies.auth_metadata
-    ? JSON.parse(req.cookies.auth_metadata)
-    : {};
-  const { source, challenge, state: originalState, redirect_to } = metadata;
-  if (!githubState || githubState !== originalState) {
-    return next(new AppError("State mismatch: Possible CSRF attack", 403));
+  const { code, state: githubState } = req.query as Record<string, string>;
+
+  if (!githubState) return next(new AppError("Missing state parameter", 400));
+
+  // Look up the state in our server-side store — no cookie dependency
+  const pending = pendingStates.get(githubState);
+
+  if (!pending) return next(new AppError("Invalid or expired state", 403));
+  if (Date.now() > pending.expiresAt) {
+    pendingStates.delete(githubState);
+    return next(new AppError("Auth session expired, please try again", 403));
   }
+
+  // State is valid — clean it up immediately (one-time use)
+  pendingStates.delete(githubState);
+
+  const { source, challenge, redirect_to } = pending;
 
   if (!code) return next(new AppError("No code provided from GitHub", 400));
 
@@ -128,18 +153,18 @@ export const githubAuthController = async (
       return res.redirect(`${target}?code=${oneTimeCode}&state=${githubState}`);
     }
 
-    //  WEB PORTAL FLOW
     res.cookie("jwt", accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
+      sameSite: "lax", // ← ADD THIS
       maxAge: 15 * 60 * 1000,
     });
 
-    // ADD THIS: Thanos likely checks for a persistent session or refresh mechanism for web too
     res.cookie("refresh_token", refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      path: "/api/v1/auth/token/refresh", // Restrict to refresh endpoint
+      sameSite: "lax", // ← ADD THIS
+      path: "/api/v1/auth/token/refresh",
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
@@ -193,7 +218,8 @@ export const getNewAccessTokenController = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const { refreshToken } = req.body;
+  const refreshToken = req.cookies.refresh_token || req.body.refreshToken;
+
   if (!refreshToken)
     return next(new AppError("Refresh token is required", 400));
 
@@ -210,40 +236,42 @@ export const getNewAccessTokenController = async (
       { expiresIn: "15m" },
     );
 
+    // Refresh the jwt cookie for web clients
+    res.cookie("jwt", newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 15 * 60 * 1000,
+    });
+
     res.status(200).json({
       status: "success",
       accessToken: newAccessToken,
       expiresIn: 900,
     });
-  } catch (error) {
+  } catch {
     next(new AppError("Invalid refresh token", 401));
   }
 };
 
-export const getMe = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
+export const getMe = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // Assuming your "protect" middleware attaches the user to req.user
-    // OR you decode the JWT right here
-    const token = req.cookies.jwt;
+    const token = req.cookies?.jwt;
     if (!token) return res.status(401).json({ message: "Not authenticated" });
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
       id: string;
+      username: string;
+      role: string;
     };
-    const user = await getUserById(decoded.id);
 
+    // No DB call needed — JWT already has the data
     res.status(200).json({
-      id: user.id,
-      username: user.username,
-      role: user.role,
-      avatarUrl: user.avatarUrl, // If you store this from GitHub
+      id: decoded.id,
+      username: decoded.username,
+      role: decoded.role,
     });
-  } catch (error) {
-    next(new AppError("Session expired", 401));
+  } catch {
+    res.status(401).json({ message: "Session expired" });
   }
 };
 
