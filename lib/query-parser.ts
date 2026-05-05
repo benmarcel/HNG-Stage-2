@@ -52,7 +52,7 @@ export const AGE_GROUP_SIGNALS: Record<string, string> = {
 
 };
 
-// Implied age ranges per age group — applied when no explicit min/max is given.
+// Implied age ranges per age group: applied when no explicit min/max is given.
 // This lets "teenagers" imply 13–19 without the user typing numbers.
 export const AGE_GROUP_RANGES: Record<string, { min?: number; max?: number }> = {
   child:       { max: 12 },
@@ -85,6 +85,8 @@ export const COUNTRY_SIGNALS: Record<string, string> = {
   nigeria: "NG",
   nigerian: "NG",
   nigerians: "NG",
+  naija: "NG",
+  naijas: "NG",
 
   ghana: "GH",
   ghanaian: "GH",
@@ -354,8 +356,22 @@ function extractCountry(tokens: string[]) {
 
 function extractAgeBounds(tokens: string[]): { min_age?: number; max_age?: number } {
   const bounds: { min_age?: number; max_age?: number } = {};
-
+  const RANGE_INDICATORS = ["between", "from"];
   for (let i = 0; i < tokens.length; i++) {
+    const current = tokens[i]?.toLowerCase();
+
+    if (RANGE_INDICATORS.includes(current!)) {
+      const firstNum = parseInt(tokens[i + 1]!, 10);
+      const middleWord = tokens[i + 2]?.toLowerCase(); // should be "and" or "to"
+      const secondNum = parseInt(tokens[i + 3]!, 10);
+
+      if (!isNaN(firstNum) && !isNaN(secondNum)) {
+        bounds.min_age = Math.min(firstNum, secondNum);
+        bounds.max_age = Math.max(firstNum, secondNum);
+        i += 3; // Skip the words we just consumed
+        continue;
+      }
+    }
     // Only build the bigram if a next word actually exists
     const bigram = i < tokens.length - 1 ? `${tokens[i]} ${tokens[i + 1]}` : "";
     const bigramDir = AGE_PREPOSITIONS[bigram];
@@ -395,20 +411,20 @@ export function parseNaturalQuery(input: string): ParsedFilters {
   const gender     = extractGender(tokens);
   const age_group  = extractAgeGroup(tokens);
   const country    = extractCountry(tokens);
-  const ageBounds  = extractAgeBounds(tokens);   // explicit "over 30", "under 25" 
+  const ageBounds  = extractAgeBounds(tokens);   // explicit "over 30", "under 25" and the between 20 and 30 or from 20 to 30 patterns
   const youngBounds = extractYoungBounds(tokens); // "young" 16–24
 
   if (gender)    filters.gender     = gender;
   if (age_group) filters.age_group  = age_group;
   if (country)   filters.country_id = country;
 
-  // Merge age bounds — explicit preposition bounds take priority over young defaults
+  // Merge age bounds: explicit preposition bounds take priority over young defaults
   const minAge = ageBounds.min_age ?? youngBounds.min_age;
   const maxAge = ageBounds.max_age ?? youngBounds.max_age;
   if (minAge !== undefined) filters.min_age = minAge;
   if (maxAge !== undefined) filters.max_age = maxAge;
 
-  // Implied ranges from age_group (child/teenager/adult/senior) — only fill gaps
+  // Implied ranges from age_group (child/teenager/adult/senior): only fill gaps
   if (age_group && AGE_GROUP_RANGES[age_group]) {
     const implied = AGE_GROUP_RANGES[age_group];
     if (implied.min && filters.min_age === undefined) filters.min_age = implied.min;

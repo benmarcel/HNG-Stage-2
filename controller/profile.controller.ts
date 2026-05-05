@@ -1,8 +1,11 @@
 import type { Request, Response, NextFunction } from "express";
 import { AppError } from "../middleware/AppError";
-import { filterProfiles } from "../utils/profile.filter";
-import { searchProfiles } from "../utils/profile.search";
-import { exportProfileFilterCsv } from "../utils/profile.exportcsv";
+import { filterProfiles } from "../services/profileFilter.service";
+import { searchProfiles } from "../services/profileSearch.service";
+import { toCsv } from "../utils/toCsv";
+import multer from "multer";
+import { ingestCSV } from "../services/ingestion.service";
+import type { ProfileData } from "../utils/toCsv";
 
 export const getAllProfilesController = async (
   req: Request,
@@ -44,8 +47,17 @@ export const profileFilterCsv = async (
 ) => {
   const query = req.query;
   try {
-    const result = await filterProfiles(query);
-    const csv = await exportProfileFilterCsv(result.data);
+    const result = (await filterProfiles(query)) as {
+      status: string;
+      metaData: {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+      };
+      data: ProfileData[];
+    };
+    const csv = await toCsv(result.data);
     res.setHeader("Content-Type", "text/csv");
     res.setHeader(
       "Content-Disposition",
@@ -67,8 +79,18 @@ export const exportSearchProfilesCsv = async (
   const limit = parseInt(req.query.limit as string, 10) || 10;
   try {
     if (!query) throw new AppError("Missing or empty parameter", 400);
-    const result = await searchProfiles(query, page, limit);
-    const csv = await exportProfileFilterCsv(result.data);
+    const result = (await searchProfiles(query, page, limit)) as {
+      status: string;
+      metaData: {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+      };
+      data: ProfileData[];
+    };
+    //
+    const csv = await toCsv(result.data);
     res.setHeader("Content-Type", "text/csv");
     res.setHeader(
       "Content-Disposition",
@@ -79,3 +101,39 @@ export const exportSearchProfilesCsv = async (
     next(error);
   }
 };
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype === "text/csv" || file.originalname.endsWith(".csv")) {
+      cb(null, true);
+    } else {
+      cb(new AppError("Only CSV files are allowed", 400) as any, false);
+    }
+  },
+});
+
+export const uploadCSV = [
+  // Multer middleware must come first
+  upload.single("file"), 
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.file) {
+        return next(new AppError("Please upload a CSV file", 400));
+      }
+
+      // Pass the buffer to the ingestion service
+      const summary = await ingestCSV(req.file.buffer);
+
+      res.status(200).json({
+        status: "success",
+        message: "File processed successfully",
+        summary, // This contains the total_rows, inserted, skipped, etc.
+      });
+    } catch (error) {
+      console.error("Error processing CSV upload:", error);
+      next(error);
+    }
+  },
+];

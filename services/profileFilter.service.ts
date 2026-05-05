@@ -1,5 +1,7 @@
 import { supabase } from "../supabase/seed";
 import { AppError } from "../middleware/AppError";
+import { type ProfileQuery, normalizeFilterKey } from "../utils/normalizeQuery";
+import  queryCache  from "../lib/cache";
 
 // Get All Profiles GET /api/profiles
 // Supports filtering, sorting, and pagination in a single request.
@@ -16,23 +18,6 @@ Sorting: sort_by → age | created_at | gender_probability Order: order → asc 
 Pagination: page (default: 1), limit (default: 10, max: 50)
 
 */
-
-interface ProfileQuery {
-  // Filters
-  gender?: string;
-  age_group?: string;
-  country_id?: string;
-  min_age?: string;
-  max_age?: string;
-  min_gender_probability?: string;
-  min_country_probability?: string;
-  // Sorting
-  sort_by?: "age" | "created_at" | "gender_probability";
-  order?: "asc" | "desc";
-  // Pagination
-  page?: string;
-  limit?: string;
-}
 
 export const filterProfiles = async (query: ProfileQuery) => {
   // if query is provided validate the query parameters to ensure that only allowed parameters are processed. This is a crucial step to prevent potential security issues and ensure that the application behaves as expected when receiving unexpected input.
@@ -108,9 +93,16 @@ export const filterProfiles = async (query: ProfileQuery) => {
 
   const order = ALLOWED_ORDER.has(query.order ?? "") ? query.order! : "desc";
 
-  //   build up query string
 
-  let queryString = supabase.from("profiles").select("*", { count: "exact" });
+  // generate a cache key based on the query parameters. This allows us to store and retrieve results for specific queries, improving performance for repeated queries with the same parameters.
+  const cacheKey = normalizeFilterKey(query);
+  const cachedResult = queryCache.get(cacheKey);
+  if (cachedResult) {
+    console.log("Cache hit for key:", cacheKey);
+    return cachedResult;
+  }
+  //   build up query string
+  let queryString = supabase.from("profiles").select("*", { count: "estimated" });
 
   // filter by
 
@@ -137,13 +129,26 @@ export const filterProfiles = async (query: ProfileQuery) => {
   //   sort by
   queryString = queryString.order(sortBy, { ascending: order === "asc" });
 
-  //   pagination this limit the number of records is returned
+  //   pagination this limit the number of records that is returned
   queryString = queryString.range(from, to);
 
+  const start = Date.now();
   //   now query the data base
-
   const { data, error, count } = await queryString;
+  // store the result in cache for future requests with the same parameters. This can significantly improve performance for frequently executed queries.
+  queryCache.set(cacheKey, {
+    status: "success",
+    metaData: {
+      page: page,
+      limit: limit,
+      total: count,
+      totalPages: Math.ceil(count ? Number(count) / limit : 1),
+    },
+    data: data,
+  });
 
+  // to check performance we log the time it takes to execute the query. This can help identify slow queries and optimize them for better performance.
+  console.log(`Query took: ${Date.now() - start}ms`);
   if (error) throw new AppError("server failure", 500);
   if (!data) throw new AppError("Profile not found", 404);
   return {
@@ -154,6 +159,6 @@ export const filterProfiles = async (query: ProfileQuery) => {
       total: count,
       totalPages: Math.ceil(count ? Number(count) / limit : 1),
     },
-    data: data,
+    data,
   };
 };

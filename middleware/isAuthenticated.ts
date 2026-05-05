@@ -20,12 +20,12 @@ const isAuthenticated = (
   ) {
     token = req.headers.authorization.split(" ")[1];
   } 
-  // 2. FIXED: Match the cookie name used in your controller ("jwt")
+  // Match the cookie name used in your controller ("jwt")
   else if (req.cookies && req.cookies.jwt) {
     token = req.cookies.jwt;
   }
 
-  // 3. Ensure we return a 401 if no token is found to satisfy Thanos "api_protection"
+  // We return a 401 if no token is found to satisfy the authentication requirement
   if (!token) {
     return next(new AppError("Unauthorized: No access token provided", 401));
   }
@@ -42,7 +42,6 @@ const isAuthenticated = (
     
     next();
   } catch (error: any) {
-    // 4. CRITICAL: Always return 401/403 for Auth errors to trigger the frontend interceptor
     if (error.name === "TokenExpiredError") {
       return next(new AppError("Token expired", 401));
     }

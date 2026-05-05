@@ -12,15 +12,20 @@ const app = express();
 app.use(express.json());
 app.use(cookieParser());
 
-// ✅ Fix 3: specific origin, not "*"
-app.use(cors({
-  origin: "*",  
-  credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-XSRF-TOKEN"],
-}));
+app.use(
+  cors({
+    origin: process.env.FRONTEND_URL,
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-XSRF-TOKEN",
+    ],
+  }),
+);
 
-// ✅ Fix 2: exempt auth routes — GitHub callback can't send CSRF tokens
+// exempt auth routes — GitHub callback can't send CSRF tokens
 const csrfProtection = csurf({
   cookie: {
     httpOnly: true,
@@ -51,14 +56,16 @@ app.use((req, res, next) => {
 
 const authRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: process.env.NODE_ENV === "production" ? 10 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 429, message: "Too many login attempts" },
 });
 
-app.use("/api/v1/auth", authRateLimit);
+// app.use("/api/v1/auth", authRateLimit);
 app.use("/api/v1", v1Router);
 app.use(globalErrorHandler);
 
-app.listen(process.env.PORT || 5000);
+app.listen(process.env.PORT || 5000, () => {
+  console.log(`Server running on port ${process.env.PORT || 5000}`);
+});

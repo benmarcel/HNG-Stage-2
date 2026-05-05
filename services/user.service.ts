@@ -1,7 +1,8 @@
 import { supabase } from "../supabase/seed";
 import { AppError } from "../middleware/AppError";
 import { uuidv7 } from "uuidv7";
-import { create } from "node:domain";
+
+
 interface User {
   id: string;
   github_id: string;
@@ -42,6 +43,21 @@ export const getOrCreateUser = async (
 
   if (error || !data) {
     throw new AppError(error.message || "Failed to create user", 500);
+  }
+
+  return data;
+};
+
+
+export const getUserById = async (userId: string) => {
+  const { data, error } = await supabase
+    .from("users")
+    .select("*")
+    .eq("id", userId)
+    .single();
+
+  if (error) {
+    throw new AppError("User not found", 404);
   }
 
   return data;

@@ -1,6 +1,7 @@
 import { Parser } from "json2csv";
 import { AppError } from "../middleware/AppError";
-interface ProfileData {
+
+export interface ProfileData {
   id: string;
   name: string;
   gender: string;
@@ -12,7 +13,9 @@ interface ProfileData {
   country_probability: number;
   created_at: string;
 }
-export const exportProfileFilterCsv = async (data: ProfileData[]) => {
+
+
+export const toCsv = async (data: ProfileData[]) => {
     try {
         const fields = [
             "id",
