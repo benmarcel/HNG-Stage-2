@@ -62,7 +62,7 @@ const authRateLimit = rateLimit({
   message: { status: 429, message: "Too many login attempts" },
 });
 
-// app.use("/api/v1/auth", authRateLimit);
+app.use("/api/v1/auth", authRateLimit);
 app.use("/api/v1", v1Router);
 app.use(globalErrorHandler);
 
